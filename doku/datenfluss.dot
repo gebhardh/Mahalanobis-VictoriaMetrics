@@ -1,0 +1,15 @@
+digraph G {
+  rankdir=LR; bgcolor="white"; pad=0.2; nodesep=0.35; ranksep=0.55;
+  node [fontname="DejaVu Sans", fontsize=11, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5"];
+  edge [fontname="DejaVu Sans", fontsize=9, color="#555555"];
+  VM  [label="VictoriaMetrics\nRohdaten", shape=cylinder];
+  S   [label="mahalanobis_service.py\nReferenzmodell und\nBewertung je Instanz", fillcolor="#dbe7f7"];
+  VM2 [label="VictoriaMetrics\nErgebnisse", shape=cylinder];
+  A   [label="vmalert\nAlert-Regeln"];
+  G   [label="Grafana\nDashboard"];
+  SN  [label="ServiceNow\nMID Server", fillcolor="#f5f5f5", color="#999999"];
+  VM -> S [label="PromQL je Merkmal"];
+  S -> VM2 [label="Ergebnis-Metriken"];
+  VM2 -> A; VM2 -> G;
+  S -> SN [label="optional: Events,\nMetriken", style=dashed];
+}

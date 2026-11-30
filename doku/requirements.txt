@@ -1,0 +1,4 @@
+# Für doku/doku_bauen.py (zusätzlich nötig: Graphviz und LibreOffice)
+pypandoc_binary>=1.13
+matplotlib>=3.7
+pillow>=10.0

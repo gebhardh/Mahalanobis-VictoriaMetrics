@@ -45,6 +45,62 @@
         "regex": ""
       },
       {
+        "name": "modell",
+        "label": "Modell",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(mahalanobis_d, modell)",
+          "refId": "modell"
+        },
+        "definition": "label_values(mahalanobis_d, modell)",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
+        "name": "funktion",
+        "label": "Funktion",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(mahalanobis_d{modell=~\"$modell\"}, funktion)",
+          "refId": "funktion"
+        },
+        "definition": "label_values(mahalanobis_d{modell=~\"$modell\"}, funktion)",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
         "name": "instance",
         "label": "Instanz",
         "type": "query",
@@ -53,10 +109,11 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(mahalanobis_d, instance)",
+          "query": "label_values(mahalanobis_d{modell=~\"$modell\", funktion=~\"$funktion\"}, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(mahalanobis_d, instance)",
+        "definition": "label_values(mahalanobis_d{modell=~\"$modell\", funktion=~\"$funktion\"}, instance)",
+        "allValue": ".*",
         "multi": true,
         "includeAll": true,
         "current": {
@@ -95,16 +152,16 @@
         },
         "enable": true,
         "iconColor": "rgba(242, 73, 92, 0.25)",
-        "expr": "max by (instance) (mahalanobis_anomalie{instance=~\"$instance\"}) == 1",
+        "expr": "max by (instance, modell) (mahalanobis_anomalie{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}) == 1",
         "target": {
-          "expr": "max by (instance) (mahalanobis_anomalie{instance=~\"$instance\"}) == 1",
+          "expr": "max by (instance, modell) (mahalanobis_anomalie{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}) == 1",
           "refId": "Anno",
           "interval": "1m"
         },
         "step": "1m",
         "titleFormat": "Anomalie",
-        "textFormat": "{{instance}}",
-        "tagKeys": "instance",
+        "textFormat": "{{instance}} · {{modell}}",
+        "tagKeys": "instance,modell",
         "useValueForTime": false
       }
     ]
@@ -144,8 +201,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "last_over_time(mahalanobis_d{instance=~\"$instance\"}[15m]) / last_over_time(mahalanobis_schwelle_d{instance=~\"$instance\"}[15m])",
-          "legendFormat": "{{instance}}",
+          "expr": "last_over_time(mahalanobis_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m]) / last_over_time(mahalanobis_schwelle_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m])",
+          "legendFormat": "{{instance}} · {{modell}}",
           "refId": "A",
           "range": false,
           "instant": true,
@@ -218,8 +275,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "avg_over_time(mahalanobis_anomalie{instance=~\"$instance\"}[1h])",
-          "legendFormat": "{{instance}}",
+          "expr": "avg_over_time(mahalanobis_anomalie{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[1h])",
+          "legendFormat": "{{instance}} · {{modell}}",
           "refId": "A",
           "range": false,
           "instant": true,
@@ -292,8 +349,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "topk by (instance) (1, sum by (instance, merkmal) (count_over_time(mahalanobis_haupttreiber{instance=~\"$instance\"}[1h])))",
-          "legendFormat": "{{instance}}: {{merkmal}}",
+          "expr": "topk by (instance, modell) (1, sum by (instance, modell, merkmal) (count_over_time(mahalanobis_haupttreiber{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[1h])))",
+          "legendFormat": "{{instance}} · {{modell}}: {{merkmal}}",
           "refId": "A",
           "range": false,
           "instant": true,
@@ -334,7 +391,7 @@
       "id": 5,
       "type": "stat",
       "title": "Service: letzter Lauf vor",
-      "description": "Zeit seit dem letzten Lauf von mahalanobis_service.py (MetricsQL lag()).",
+      "description": "Zeit seit dem letzten Lauf je Konfiguration (MetricsQL lag()). min: Nach einer Änderung der output.labels gibt es kurzzeitig auch eine verwaiste alte Reihe; maßgeblich ist die jüngste.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -351,8 +408,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(lag(mahalanobis_service_laufdauer_sekunden[1d]))",
-          "legendFormat": "letzter Lauf",
+          "expr": "min by (konfiguration) (lag(mahalanobis_service_laufdauer_sekunden{modell=~\"$modell\", funktion=~\"$funktion\"}[1d]))",
+          "legendFormat": "{{konfiguration}}",
           "refId": "A",
           "range": false,
           "instant": true,
@@ -426,7 +483,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (status) (last_over_time(mahalanobis_service_instanzen[1h]))",
+          "expr": "sum by (status) (last_over_time(mahalanobis_service_instanzen{modell=~\"$modell\", funktion=~\"$funktion\"}[10m]))",
           "legendFormat": "{{status}}",
           "refId": "A",
           "range": false,
@@ -545,8 +602,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time(mahalanobis_d{instance=~\"$instance\"}[$__interval]) / max_over_time(mahalanobis_schwelle_d{instance=~\"$instance\"}[$__interval])",
-          "legendFormat": "{{instance}}",
+          "expr": "max_over_time(mahalanobis_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[$__interval]) / max_over_time(mahalanobis_schwelle_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[$__interval])",
+          "legendFormat": "{{instance}} · {{modell}}",
           "refId": "A",
           "range": true,
           "instant": false,
@@ -634,7 +691,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time(mahalanobis_d{instance=~\"$instance\"}[$__interval])",
+          "expr": "max_over_time(mahalanobis_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[$__interval])",
           "legendFormat": "Distanz D",
           "refId": "A",
           "range": true,
@@ -647,7 +704,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time(mahalanobis_schwelle_d{instance=~\"$instance\"}[$__interval])",
+          "expr": "max_over_time(mahalanobis_schwelle_d{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[$__interval])",
           "legendFormat": "Schwelle",
           "refId": "B",
           "range": true,
@@ -758,7 +815,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time(abs(mahalanobis_z{instance=~\"$instance\"})[$__interval:])",
+          "expr": "max_over_time(abs(mahalanobis_z{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"})[$__interval:])",
           "legendFormat": "{{merkmal}}",
           "refId": "A",
           "range": true,
@@ -833,7 +890,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "avg_over_time(mahalanobis_beitrag{instance=~\"$instance\"}[$__interval])",
+          "expr": "avg_over_time(mahalanobis_beitrag{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[$__interval])",
           "legendFormat": "{{merkmal}}",
           "refId": "A",
           "range": true,
@@ -898,7 +955,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_desc(last_over_time(mahalanobis_loo{instance=~\"$instance\"}[15m]))",
+          "expr": "sort_desc(last_over_time(mahalanobis_loo{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m]))",
           "legendFormat": "{{merkmal}}",
           "refId": "A",
           "range": false,
@@ -955,7 +1012,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "last_over_time(mahalanobis_z{instance=~\"$instance\"}[15m])",
+          "expr": "last_over_time(mahalanobis_z{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m])",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -968,7 +1025,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "last_over_time(mahalanobis_anteil{instance=~\"$instance\"}[15m])",
+          "expr": "last_over_time(mahalanobis_anteil{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m])",
           "legendFormat": "",
           "refId": "B",
           "range": false,
@@ -981,7 +1038,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "last_over_time(mahalanobis_loo{instance=~\"$instance\"}[15m])",
+          "expr": "last_over_time(mahalanobis_loo{instance=~\"$instance\", modell=~\"$modell\", funktion=~\"$funktion\"}[15m])",
           "legendFormat": "",
           "refId": "C",
           "range": false,
@@ -1095,8 +1152,11 @@
       },
       "transformations": [
         {
-          "id": "merge",
-          "options": {}
+          "id": "joinByField",
+          "options": {
+            "byField": "merkmal",
+            "mode": "outer"
+          }
         },
         {
           "id": "filterFieldsByName",

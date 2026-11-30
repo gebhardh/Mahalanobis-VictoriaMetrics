@@ -1,0 +1,63 @@
+# Mahalanobis-Anomalieerkennung für die vmstorage-Knoten eines VictoriaMetrics-Clusters
+# (getestet mit VictoriaMetrics v1.106.1 cluster). Einsatz als eigene Konfiguration:
+#   sudo mahalanobis-neu vmstorage   ->  Inhalt hierher kopieren und anpassen
+#
+# Anpassen:
+#   - read_url / write_url: die VictoriaMetrics, in der die Cluster-Metriken gespeichert sind
+#   - job="vmstorage": Job-Name aus deiner Scrape-Konfiguration
+#   - output.labels: z. B. Name des Clusters
+#
+# Bewertet wird jeder vmstorage-Prozess (Label instance, z. B. host:8482). Laufen vminsert,
+# vmselect und vmstorage gemeinsam auf einem Host und soll der ganze Host bewertet werden,
+# siehe Hinweis am Ende.
+
+victoriametrics:
+  read_url: http://localhost:8428
+  write_url: http://localhost:8428/api/v1/import/prometheus
+
+schedule: {interval: 5m, step: 1m, delay: 1m}
+reference:
+  window: 7d
+  end_offset: 1d          # Störungen unter 1 Tag gelangen nicht in die Referenz
+  min_points: 1000
+  clean_quantile: 0.999   # deutliche Anomalien (Wartung, Incidents) aus der Referenz entfernen
+analysis:
+  schwelle: empirisch     # Cluster-Metriken sind nicht normalverteilt (Tagesgang, Spitzen)
+
+metrics:
+  # Schreiblast: gespeicherte Zeilen pro Sekunde
+  ingest_rows:     'sum by (instance) (rate(vm_rows_added_to_storage_total{job="vmstorage"}[5m]))'
+  # Churn: neu angelegte Zeitreihen pro Sekunde
+  new_series:      'sum by (instance) (rate(vm_new_timeseries_created_total{job="vmstorage"}[5m]))'
+  # Leselast: Suchanfragen von vmselect pro Sekunde
+  search_requests: 'sum by (instance) (rate(vm_vmselect_rpc_requests_total{job="vmstorage", action="search"}[5m]))'
+  # Lesevolumen: für Abfragen gelesene Datenpunkte pro Sekunde
+  rows_read:       'sum by (instance) (rate(vm_vmselect_metric_rows_read_total{job="vmstorage"}[5m]))'
+  # Index-Latenz: mittlere Dauer einer Indexsuche in Sekunden (0, wenn keine Suchen)
+  index_latency:   'sum by (instance) (rate(vm_index_search_duration_seconds_sum{job="vmstorage"}[5m])) / clamp_min(sum by (instance) (rate(vm_index_search_duration_seconds_count{job="vmstorage"}[5m])), 0.001)'
+  # CPU: Anteil der verfügbaren Kerne, den vmstorage nutzt (0..1)
+  cpu_usage:       'sum by (instance) (rate(process_cpu_seconds_total{job="vmstorage"}[5m])) / max by (instance) (process_cpu_cores_available{job="vmstorage"})'
+  # Speicher: Anteil des belegten am verfügbaren Arbeitsspeicher (0..1)
+  memory_usage:    'max by (instance) (process_resident_memory_bytes{job="vmstorage"}) / max by (instance) (vm_available_memory_bytes{job="vmstorage"})'
+  # Schreib-I/O: geschriebene Bytes pro Sekunde
+  disk_write:      'sum by (instance) (rate(process_io_written_bytes_total{job="vmstorage"}[5m]))'
+  # Hintergrund-Merges: zusammengeführte Zeilen pro Sekunde
+  merged_rows:     'sum by (instance) (rate(vm_rows_merged_total{job="vmstorage"}[5m]))'
+  # Puffer: noch nicht geschriebene Zeilen (5-min-Mittel)
+  pending_rows:    'sum by (instance) (avg_over_time(vm_pending_rows{job="vmstorage", type="storage"}[5m]))'
+
+output:
+  labels: {cluster: produktion, modell: vmstorage}
+
+# Bewusst NICHT als Merkmal aufgenommen (besser als einfache Alert-Regel):
+#   - vm_free_disk_space_bytes: fällt stetig, ein Trend statt eines Zustands
+#   - Fehlerzähler (vm_rpc_*_errors_total, vm_slow_*_total, vm_rows_ignored_total):
+#     fast immer 0 und damit konstant; jeder Wert > 0 ist ohnehin auffällig
+#
+# Ganzen Host bewerten (alle Komponenten auf einem Host): Port aus instance entfernen und
+# die Prozess-Metriken aller Komponenten summieren, z. B. für die CPU:
+#   sum by (instance) (label_replace(rate(process_cpu_seconds_total{job=~"vmstorage|vminsert|vmselect"}[5m]),
+#     "instance", "$1", "instance", "([^:]+):.*"))
+#   / max by (instance) (label_replace(process_cpu_cores_available{job="vmstorage"},
+#     "instance", "$1", "instance", "([^:]+):.*"))
+# Dann in ALLEN Queries das label_replace verwenden, damit instance überall gleich lautet.

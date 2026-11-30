@@ -84,3 +84,26 @@ output:
   write_input: false        # Eingangsdaten zusätzlich als <input_prefix><merkmal> schreiben
   input_prefix: mahalanobis_input_
   service_metrics: true     # mahalanobis_service_instanzen{status=...}, ..._laufdauer_sekunden
+
+# Optional: Ergebnisse an einen ServiceNow MID Server senden (MID Web Server Extension).
+# Events  -> Event Management (Alert je Instanz; Update bei Änderung, Clear bei Ende)
+# Metriken -> Metric Intelligence (mahalanobis_d und mahalanobis_anomalie je Messpunkt)
+# servicenow:
+#   url: https://mid01.example.de:8097      # MID Web Server (Protokoll und Port wie dort konfiguriert)
+#   events: true                            # -> /api/mid/em/jsonv2
+#   metrics: false                          # -> /api/mid/sa/metrics
+#   username: mahalanobis
+#   password: ${SN_MID_PASSWORD}            # in /etc/mahalanobis/env bzw. NAME.env
+#   # headers: {Authorization: "..."}       # alternativ, z. B. für API-Key-Anmeldung
+#   # client_cert: /etc/mahalanobis/mid-client.pem   # mTLS
+#   # client_key:  /etc/mahalanobis/mid-client.key
+#   verify_tls: true                        # true, false oder Pfad zu CA-Bundle
+#   source: Mahalanobis                     # Event-Feld source
+#   resource_label: modell                  # Label, das als Event-Feld resource dient
+#   node_ohne_port: true                    # instance "host:9100" -> node "host" (CI-Zuordnung)
+#   fenster: 15m                            # betrachteter Zeitraum am Ende jedes Laufs
+#   anteil_min: 0.5                         # Anteil anomaler Punkte im Fenster
+#   bestaetigung_laeufe: 2                  # so viele Läufe in Folge, bevor ein Event entsteht
+#   kritisch_faktor: 2.0                    # D >= 2 x Schwelle -> Schweregrad "kritisch"
+#   severity: {anomalie: 3, kritisch: 2, betriebszustand: 4}   # 1 Critical .. 5 OK
+#   dashboard_url: https://grafana.example.de/d/mahalanobis-anomalie?var-instance={instance}&var-modell={modell}

@@ -1,0 +1,57 @@
+# Vorlage: eine Instanz je Konfiguration.
+#   mahalanobis@NAME  liest  /etc/mahalanobis/NAME.yml
+#   sudo systemctl enable --now mahalanobis@NAME
+#   journalctl -u mahalanobis@NAME       (alle: journalctl -u 'mahalanobis@*')
+[Unit]
+Description=Mahalanobis-Anomalieerkennung (%i)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/mahalanobis/%i.yml
+
+[Service]
+Type=simple
+User=mahalanobis
+Group=mahalanobis
+
+# Zugangsdaten u. ä. als Umgebungsvariablen (in der Config als ${VM_PASSWORD} usw. nutzbar):
+# gemeinsam für alle Konfigurationen, danach je Konfiguration (überschreibt gleichnamige)
+EnvironmentFile=-/etc/mahalanobis/env
+EnvironmentFile=-/etc/mahalanobis/%i.env
+Environment=PYTHONUNBUFFERED=1
+
+# Eigener Verarbeitungsstand je Konfiguration; state_file in der Config wird dabei überschrieben
+ExecStart=/opt/mahalanobis/venv/bin/python /opt/mahalanobis/mahalanobis_service.py \
+    -c /etc/mahalanobis/%i.yml --name %i --state-file /var/lib/mahalanobis/%i/state.json
+Restart=on-failure
+RestartSec=30
+# Exit-Code 3 = Konfigurationsfehler: nicht neu starten, sondern als fehlgeschlagen anzeigen
+RestartPreventExitStatus=3
+TimeoutStopSec=60
+
+# Logging ins systemd-Journal. Der Dienst erkennt das Journal und setzt je Zeile die Priorität
+# (<3> Fehler, <4> Warnung, <6> Info), filterbar z. B. mit  journalctl -u mahalanobis@NAME -p warning
+# Ausführlicher: LOG_LEVEL=DEBUG in /etc/mahalanobis/env bzw. /etc/mahalanobis/NAME.env
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mahalanobis-%i
+SyslogLevelPrefix=yes
+
+StateDirectory=mahalanobis/%i
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/mahalanobis/%i
+
+# Härtung: der Dienst darf nur sein State-Verzeichnis beschreiben und nur ins Netz
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

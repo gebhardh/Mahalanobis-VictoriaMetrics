@@ -1,0 +1,71 @@
+# Mahalanobis-Anomalieerkennung für VictoriaMetrics Single-Server (getestet mit v1.106.1)
+# 12 Merkmale je Instanz: Schreiben, Lesen, Storage-Engine, Ressourcen.
+#
+# Einsatz als eigene Konfiguration:
+#   sudo mahalanobis-neu vmsingle   ->  Inhalt hierher kopieren und anpassen
+#
+# Anpassen:
+#   - read_url / write_url: die VictoriaMetrics, in der die Metriken des Servers gespeichert sind.
+#     Überwacht sich der Server selbst (-selfScrapeInterval oder eigener Scrape-Job), kann das
+#     derselbe Server sein. Fällt er aus, fehlen dann aber auch die Daten zur Bewertung.
+#   - job="victoriametrics": Job-Name aus deiner Scrape-Konfiguration
+#     (bei -selfScrapeInterval lautet er standardmäßig job="victoria-metrics")
+#   - output.labels
+
+victoriametrics:
+  read_url: http://localhost:8428
+  write_url: http://localhost:8428/api/v1/import/prometheus
+
+schedule: {interval: 5m, step: 1m, delay: 1m}
+reference:
+  window: 7d
+  end_offset: 1d          # Störungen unter 1 Tag gelangen nicht in die Referenz
+  min_points: 1000
+  clean_quantile: 0.9999  # deutliche Ausreißer (Wartung, Incidents) aus der Referenz entfernen
+analysis:
+  schwelle: empirisch     # Metriken nicht normalverteilt (Tagesgang, Spitzen)
+
+metrics:
+  # ---------------------------------------------------------------- Schreiben
+  # gespeicherte Datenpunkte pro Sekunde
+  ingest_rows:      'sum by (instance) (rate(vm_rows_added_to_storage_total{job="victoriametrics"}[5m]))'
+  # Schreib-Requests pro Sekunde über alle Protokolle (Remote-Write, Import, Influx/Telegraf ...);
+  # zusammen mit ingest_rows erkennt das Modell veränderte Batch-Größen der Clients
+  ingest_requests:  'sum by (instance) (rate(vm_http_requests_total{job="victoriametrics", path=~".*/api/v1/(write|import.*)|.*/write|.*/api/v2/write|.*/api/put"}[5m]))'
+  # Churn: neu angelegte Zeitreihen pro Sekunde
+  new_series:       'sum by (instance) (rate(vm_new_timeseries_created_total{job="victoriametrics"}[5m]))'
+
+  # ---------------------------------------------------------------- Lesen
+  # Abfragen pro Sekunde (Grafana, vmalert, API)
+  query_requests:   'sum by (instance) (rate(vm_http_requests_total{job="victoriametrics", path=~".*/api/v1/query(_range)?"}[5m]))'
+  # für Abfragen gelesene Datenpunkte pro Sekunde (Gewicht der Abfragen)
+  rows_read:        'sum by (instance) (rate(vm_rows_read_per_query_sum{job="victoriametrics"}[5m]))'
+  # für Abfragen gelesene Zeitreihen pro Sekunde (breite Selektoren, Regex über viele Reihen)
+  series_read:      'sum by (instance) (rate(vm_series_read_per_query_sum{job="victoriametrics"}[5m]))'
+  # mittlere Antwortzeit einer Abfrage in Sekunden
+  query_latency:    'sum by (instance) (rate(vm_request_duration_seconds_sum{job="victoriametrics", path=~".*/api/v1/query(_range)?"}[5m])) / clamp_min(sum by (instance) (rate(vm_request_duration_seconds_count{job="victoriametrics", path=~".*/api/v1/query(_range)?"}[5m])), 0.001)'
+
+  # ---------------------------------------------------------------- Storage-Engine
+  # Hintergrund-Merges: zusammengeführte Zeilen pro Sekunde
+  merged_rows:      'sum by (instance) (rate(vm_rows_merged_total{job="victoriametrics"}[5m]))'
+  # Puffer: noch nicht geschriebene Zeilen (5-min-Mittel)
+  pending_rows:     'sum by (instance) (avg_over_time(vm_pending_rows{job="victoriametrics", type="storage"}[5m]))'
+  # geschriebene Bytes pro Sekunde
+  disk_write:       'sum by (instance) (rate(process_io_written_bytes_total{job="victoriametrics"}[5m]))'
+
+  # ---------------------------------------------------------------- Ressourcen
+  # CPU: Anteil der verfügbaren Kerne (0..1)
+  cpu_usage:        'sum by (instance) (rate(process_cpu_seconds_total{job="victoriametrics"}[5m])) / max by (instance) (process_cpu_cores_available{job="victoriametrics"})'
+  # Speicher: Anteil des belegten am verfügbaren Arbeitsspeicher (0..1, 5-min-Mittel)
+  memory_usage:     'max by (instance) (avg_over_time(process_resident_memory_bytes{job="victoriametrics"}[5m])) / max by (instance) (vm_available_memory_bytes{job="victoriametrics"})'
+
+output:
+  labels: {modell: vmsingle, funktion: speicherung}
+
+# Bewusst NICHT als Merkmal aufgenommen, besser als einfache Alert-Regel:
+#   - freier Speicherplatz (vm_free_disk_space_bytes): fällt stetig, ein Trend statt eines Zustands
+#       z. B. Platz reicht für weniger als 7 Tage:
+#       vm_free_disk_space_bytes / ignoring(path) (rate(vm_data_size_bytes[1d]) * 86400) < 7
+#   - fast immer 0: vm_slow_queries_total, vm_rows_ignored_total, vm_http_request_errors_total,
+#       vm_concurrent_select_current, Limits (vm_hourly_series_limit_rows_dropped_total ...)
+#       z. B.  sum by (instance) (rate(vm_http_request_errors_total[5m])) > 0

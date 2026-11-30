@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Legt eine neue Konfiguration /etc/mahalanobis/NAME.yml mit den richtigen Rechten an.
+#
+#   sudo mahalanobis-neu NAME              aus der Vorlage (config.example.yml)
+#   sudo mahalanobis-neu NAME VORHANDEN    als Kopie von /etc/mahalanobis/VORHANDEN.yml
+#
+# Danach: Datei anpassen, mit  sudo mahalanobis-pruefen NAME  testen,
+#         mit  sudo systemctl enable --now mahalanobis@NAME  starten.
+set -euo pipefail
+[[ $EUID -eq 0 ]] || { echo "Bitte mit sudo ausführen: sudo $0 NAME [VORLAGE]" >&2; exit 1; }
+NAME="${1:-}"; VORLAGE="${2:-}"
+[[ "$NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Name nur aus Buchstaben, Ziffern, _ und - (z. B. q556, netz_2)." >&2; exit 1; }
+ZIEL="/etc/mahalanobis/$NAME.yml"
+[[ ! -e "$ZIEL" ]] || { echo "$ZIEL existiert bereits." >&2; exit 1; }
+if [[ -n "$VORLAGE" ]]; then
+  QUELLE="/etc/mahalanobis/$VORLAGE.yml"
+  [[ -f "$QUELLE" ]] || { echo "$QUELLE nicht gefunden." >&2; exit 1; }
+else
+  QUELLE=/opt/mahalanobis/config.example.yml
+fi
+install -m 640 -o root -g mahalanobis "$QUELLE" "$ZIEL"
+echo "Angelegt: $ZIEL (aus $QUELLE)"
+ENV_DATEI="/etc/mahalanobis/$NAME.env"
+if [[ ! -e "$ENV_DATEI" ]]; then
+  printf '%s\n' "# Umgebungsvariablen nur für mahalanobis@$NAME (ergänzt/überschreibt /etc/mahalanobis/env)" \
+                "# VM_PASSWORD=geheim" "# LOG_LEVEL=DEBUG" > "$ENV_DATEI"
+  chown root:root "$ENV_DATEI"; chmod 600 "$ENV_DATEI"
+  echo "Angelegt: $ENV_DATEI (nur für root lesbar, für Zugangsdaten)"
+fi
+cat <<EOF
+
+Wichtig: output.labels muss sich von den anderen Konfigurationen unterscheiden
+(z. B. ein eigenes modell- oder anlage-Label), wenn dieselben Instanzen analysiert
+werden – sonst überschreiben sich die Ergebnis-Metriken in VictoriaMetrics.
+
+  sudo nano $ZIEL
+  sudo mahalanobis-pruefen $NAME
+  sudo systemctl enable --now mahalanobis@$NAME
+EOF

@@ -14,17 +14,20 @@ import json
 from pathlib import Path
 
 DS = {"type": "prometheus", "uid": "${datasource}"}
-I = 'instance=~"$instance"'
+# Filter: Rohdaten nur nach Instanz, Analyse-Metriken zusätzlich nach den Labels modell und funktion
+I_ROH = 'instance=~"$instance"'
+L = 'modell=~"$modell", funktion=~"$funktion"'
+I = f'{I_ROH}, {L}'
 
 # Rohdaten-Panels: (Titel, Query, Einheit, Min, Max)
 RAW_METRICS = [
-    ("System-Load (5 min)", f"avg by (instance) (system_load5{{{I}}})", "none", 0, None),
-    ("Speicher belegt", f"avg by (instance) (mem_used_percent{{{I}}})", "percent", 0, 100),
-    ("Disk I/O Wartezeit", f"avg by (instance) (diskio_io_await{{{I}}})", "ms", 0, None),
-    ("Netzwerk empfangen", f"avg by (instance) (rate(net_bytes_recv{{{I}}}[5m]))", "Bps", 0, None),
-    ("Netzwerk gesendet", f"avg by (instance) (rate(net_bytes_sent{{{I}}}[5m]))", "Bps", 0, None),
-    ("Disk lesen", f"avg by (instance) (rate(diskio_read_bytes{{{I}}}[5m]))", "Bps", 0, None),
-    ("Disk schreiben", f"avg by (instance) (rate(diskio_write_bytes{{{I}}}[5m]))", "Bps", 0, None),
+    ("System-Load (5 min)", f"avg by (instance) (system_load5{{{I_ROH}}})", "none", 0, None),
+    ("Speicher belegt", f"avg by (instance) (mem_used_percent{{{I_ROH}}})", "percent", 0, 100),
+    ("Disk I/O Wartezeit", f"avg by (instance) (diskio_io_await{{{I_ROH}}})", "ms", 0, None),
+    ("Netzwerk empfangen", f"avg by (instance) (rate(net_bytes_recv{{{I_ROH}}}[5m]))", "Bps", 0, None),
+    ("Netzwerk gesendet", f"avg by (instance) (rate(net_bytes_sent{{{I_ROH}}}[5m]))", "Bps", 0, None),
+    ("Disk lesen", f"avg by (instance) (rate(diskio_read_bytes{{{I_ROH}}}[5m]))", "Bps", 0, None),
+    ("Disk schreiben", f"avg by (instance) (rate(diskio_write_bytes{{{I_ROH}}}[5m]))", "Bps", 0, None),
 ]
 
 _next_id = 0
@@ -106,14 +109,14 @@ def build():
     panels.append(panel(
         "stat", "Distanz / Schwelle (aktuell)", 0, y, 7, 5,
         [target(f'last_over_time(mahalanobis_d{{{I}}}[15m]) / last_over_time(mahalanobis_schwelle_d{{{I}}}[15m])',
-                "{{instance}}", instant=True)],
+                "{{instance}} · {{modell}}", instant=True)],
         defaults={"unit": "none", "decimals": 2, "color": {"mode": "thresholds"},
                   "thresholds": thresholds(("green", None), ("orange", 1), ("red", 2))},
         options=stat_options(),
         description="< 1: normal, ≥ 1: anomal, ≥ 2: stark anomal (letzter Wert der letzten 15 min)."))
     panels.append(panel(
         "stat", "Anomalie-Anteil letzte Stunde", 7, y, 6, 5,
-        [target(f"avg_over_time(mahalanobis_anomalie{{{I}}}[1h])", "{{instance}}", instant=True)],
+        [target(f"avg_over_time(mahalanobis_anomalie{{{I}}}[1h])", "{{instance}} · {{modell}}", instant=True)],
         defaults={"unit": "percentunit", "decimals": 0, "color": {"mode": "thresholds"},
                   "thresholds": thresholds(("green", None), ("orange", 0.05), ("red", 0.5))},
         options=stat_options(),
@@ -121,23 +124,23 @@ def build():
                     "Beim 99-%-Quantil sind ca. 1 % Fehlalarme normal."))
     panels.append(panel(
         "stat", "Häufigster Haupttreiber (1 h)", 13, y, 6, 5,
-        [target(f"topk by (instance) (1, sum by (instance, merkmal) "
+        [target(f"topk by (instance, modell) (1, sum by (instance, modell, merkmal) "
                 f"(count_over_time(mahalanobis_haupttreiber{{{I}}}[1h])))",
-                "{{instance}}: {{merkmal}}", instant=True)],
+                "{{instance}} · {{modell}}: {{merkmal}}", instant=True)],
         defaults={"unit": "m", "decimals": 0, "noValue": "keine Anomalie", "color": {"mode": "fixed", "fixedColor": "orange"}},
         options=stat_options(color_mode="value"),
         description="Merkmal, das in der letzten Stunde am häufigsten den größten Leave-one-out-Effekt hatte "
                     "(Wert = Anzahl anomaler Minuten)."))
     panels.append(panel(
         "stat", "Service: letzter Lauf vor", 19, y, 5, 3,
-        [target("max(lag(mahalanobis_service_laufdauer_sekunden[1d]))", "letzter Lauf", instant=True)],
+        [target(f"max by (konfiguration) (lag(mahalanobis_service_laufdauer_sekunden{{{L}}}[1d]))", "{{konfiguration}}", instant=True)],
         defaults={"unit": "s", "decimals": 0, "noValue": "keine Daten", "color": {"mode": "thresholds"},
                   "thresholds": thresholds(("green", None), ("orange", 900), ("red", 1800))},
         options=stat_options(text_mode="value"),
         description="Zeit seit dem letzten Lauf von mahalanobis_service.py (MetricsQL lag())."))
     panels.append(panel(
         "stat", "Service: Instanzen", 19, y + 3, 5, 2,
-        [target('sum by (status) (last_over_time(mahalanobis_service_instanzen[1h]))', "{{status}}", instant=True)],
+        [target(f"sum by (status) (last_over_time(mahalanobis_service_instanzen{{{L}}}[1h]))", "{{status}}", instant=True)],
         defaults={"unit": "none", "decimals": 0, "color": {"mode": "fixed", "fixedColor": "text"}},
         overrides=[
             {"matcher": {"id": "byName", "options": "fehler"},
@@ -152,7 +155,7 @@ def build():
     panels.append(panel(
         "state-timeline", "Zeitleiste: Distanz relativ zur Schwelle", 0, y, 24, 5,
         [target(f"max_over_time(mahalanobis_d{{{I}}}[$__interval]) / "
-                f"max_over_time(mahalanobis_schwelle_d{{{I}}}[$__interval])", "{{instance}}")],
+                f"max_over_time(mahalanobis_schwelle_d{{{I}}}[$__interval])", "{{instance}} · {{modell}}")],
         defaults={"unit": "none", "decimals": 1, "color": {"mode": "thresholds"},
                   "thresholds": thresholds(("green", None), ("orange", 1), ("red", 2)),
                   "custom": {"fillOpacity": 80, "lineWidth": 0}},
@@ -228,7 +231,9 @@ def build():
         options={"showHeader": True, "cellHeight": "sm",
                  "sortBy": [{"displayName": "Leave-one-out", "desc": True}]},
         transformations=[
-            {"id": "merge", "options": {}},
+            # ausdrücklich über das Merkmal verbinden (Merge verbindet nur, wenn ALLE übrigen
+            # Spalten übereinstimmen, und hängt die Abfragen sonst nur untereinander)
+            {"id": "joinByField", "options": {"byField": "merkmal", "mode": "outer"}},
             {"id": "filterFieldsByName",
              "options": {"include": {"names": ["merkmal", "Value #A", "Value #B", "Value #C"]}}},
             {"id": "organize", "options": {"renameByName": {
@@ -265,9 +270,21 @@ def build():
         "templating": {"list": [
             {"name": "datasource", "label": "Datenquelle", "type": "datasource", "query": "prometheus",
              "current": {}, "hide": 0, "refresh": 1, "regex": ""},
+            # Auswahl "All" = ".*", damit auch Reihen ohne das Label passen
+            {"name": "modell", "label": "Modell", "type": "query", "datasource": DS,
+             "query": {"query": "label_values(mahalanobis_d, modell)", "refId": "modell"},
+             "definition": "label_values(mahalanobis_d, modell)",
+             "multi": True, "includeAll": True, "allValue": ".*",
+             "current": {"text": ["All"], "value": ["$__all"]}, "refresh": 2, "sort": 1, "hide": 0},
+            {"name": "funktion", "label": "Funktion", "type": "query", "datasource": DS,
+             "query": {"query": 'label_values(mahalanobis_d{modell=~"$modell"}, funktion)', "refId": "funktion"},
+             "definition": 'label_values(mahalanobis_d{modell=~"$modell"}, funktion)',
+             "multi": True, "includeAll": True, "allValue": ".*",
+             "current": {"text": ["All"], "value": ["$__all"]}, "refresh": 2, "sort": 1, "hide": 0},
             {"name": "instance", "label": "Instanz", "type": "query", "datasource": DS,
-             "query": {"query": "label_values(mahalanobis_d, instance)", "refId": "instance"},
-             "definition": "label_values(mahalanobis_d, instance)",
+             "query": {"query": 'label_values(mahalanobis_d{modell=~"$modell", funktion=~"$funktion"}, instance)', "refId": "instance"},
+             "definition": 'label_values(mahalanobis_d{modell=~"$modell", funktion=~"$funktion"}, instance)',
+             "allValue": ".*",
              "multi": True, "includeAll": True, "current": {"text": ["All"], "value": ["$__all"]},
              "refresh": 2, "sort": 1, "hide": 0},
         ]},
@@ -275,10 +292,10 @@ def build():
             {"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": True,
              "hide": True, "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard"},
             {"name": "Anomalien", "datasource": DS, "enable": True, "iconColor": "rgba(242, 73, 92, 0.25)",
-             "expr": f"max by (instance) (mahalanobis_anomalie{{{I}}}) == 1",
-             "target": {"expr": f"max by (instance) (mahalanobis_anomalie{{{I}}}) == 1", "refId": "Anno",
+             "expr": f"max by (instance, modell) (mahalanobis_anomalie{{{I}}}) == 1",
+             "target": {"expr": f"max by (instance, modell) (mahalanobis_anomalie{{{I}}}) == 1", "refId": "Anno",
                         "interval": "1m"},
-             "step": "1m", "titleFormat": "Anomalie", "textFormat": "{{instance}}", "tagKeys": "instance",
+             "step": "1m", "titleFormat": "Anomalie", "textFormat": "{{instance}} · {{modell}}", "tagKeys": "instance,modell",
              "useValueForTime": False},
         ]},
         "panels": panels,

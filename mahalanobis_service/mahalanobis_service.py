@@ -41,6 +41,7 @@ import requests
 import yaml
 
 from mahalanobis_analyse import bereinige_referenz, mahalanobis_analyse
+from servicenow_export import ServiceNowAusgabe, pruefe_config as pruefe_servicenow
 from vm_export import (
     _labels,
     _senden,
@@ -111,6 +112,7 @@ STANDARD = {
         "input_prefix": "mahalanobis_input_",
         "service_metrics": True,
     },
+    "servicenow": {},          # optionaler Output an einen ServiceNow MID Server (servicenow_export.py)
 }
 
 
@@ -164,6 +166,7 @@ def lade_config(pfad: str) -> dict:
         raise ValueError(f"config: reference.clean_iterations muss eine ganze Zahl >= 1 sein, nicht {it!r}.")
     if cfg["schedule"]["interval"] < cfg["schedule"]["step"]:
         raise ValueError("config: schedule.interval muss >= schedule.step sein.")
+    cfg["servicenow"] = pruefe_servicenow(cfg.get("servicenow"), dauer_s)
     return cfg
 
 
@@ -238,6 +241,10 @@ class MahalanobisService:
         self.ref_ende: dict[tuple, pd.Timestamp] = {}   # Ende des Referenzzeitraums je Instanz (vor Bereinigung)
         self.state_pfad = Path(self.sch["state_file"]) if self.sch["state_file"] else None
         self.state: dict[str, float] = self._state_laden()
+        self.sn = None
+        if cfg["servicenow"]["url"]:
+            sn_pfad = self.state_pfad.with_name(self.state_pfad.stem + ".servicenow.json") if self.state_pfad else None
+            self.sn = ServiceNowAusgabe(cfg["servicenow"], cfg.get("name"), self.group_labels, sn_pfad, dry_run)
 
     # ------------------------------------------------------------------ Zustand
 
@@ -376,6 +383,8 @@ class MahalanobisService:
             return
         p = self.out["prefix"]
         basis = dict(self.out["labels"])
+        if self.cfg.get("name"):     # mehrere Konfigurationen: Service-Metriken je Konfiguration getrennt
+            basis["konfiguration"] = self.cfg["name"]
         zeilen = [f"{p}_service_instanzen{_labels({**basis, 'status': s})} {n} {ts_ms}"
                   for s, n in statistik.items()]
         zeilen.append(f"{p}_service_laufdauer_sekunden{_labels(basis) if basis else ''} {dauer:.3f} {ts_ms}")
@@ -499,14 +508,35 @@ class MahalanobisService:
                 statistik["ok"] += 1
                 log.info("%s: %d Zeitpunkte, %d anomal, %d Samples geschrieben",
                          name, len(erg), int(erg["anomalie"].sum()), n)
+                self._servicenow(name, labels, erg)
             except Exception:
                 statistik["fehler"] += 1
                 log.exception("%s: Analyse/Schreiben fehlgeschlagen (wird im nächsten Lauf wiederholt)", name)
 
         self._state_speichern()
+        if self.sn:
+            self.sn.speichern()
         self._service_metriken(statistik, time.time() - t0, int(ende * 1000))
         log.info("Lauf fertig in %.1f s: %s", time.time() - t0, statistik)
         return statistik
+
+    def _servicenow(self, name: str, labels: dict, erg: pd.DataFrame):
+        """Ergebnis an den ServiceNow MID Server. Fehler hier beeinträchtigen die Analyse nicht:
+        ein nicht zugestelltes Event wird im nächsten Lauf erneut gesendet."""
+        if not self.sn:
+            return
+        if self.cfg["servicenow"]["events"]:
+            try:
+                info = self.sn.verarbeite(labels, erg)
+                log.info("%s: ServiceNow-Event: %s", name, info)
+            except Exception as e:
+                log.error("%s: ServiceNow-Event nicht zugestellt (nächster Lauf versucht es erneut): %s", name, e)
+        if self.cfg["servicenow"]["metrics"]:
+            try:
+                n = self.sn.sende_metriken(labels, erg)
+                log.info("%s: %d Metrikwerte an ServiceNow gesendet", name, n)
+            except Exception as e:
+                log.error("%s: ServiceNow-Metriken nicht zugestellt (gehen für dieses Fenster verloren): %s", name, e)
 
     # ------------------------------------------------------------------ Dauerbetrieb
 
@@ -524,20 +554,66 @@ class MahalanobisService:
 
 # =========================================================================== Einstieg
 
+class _JournalFormatter(logging.Formatter):
+    """
+    Format für systemd-journald: ohne eigenen Zeitstempel (das Journal setzt ihn) und mit
+    der Priorität als "<N>"-Präfix vor jeder Zeile, damit z. B. `journalctl -p warning`
+    filtert und auch mehrzeilige Tracebacks als Fehler eingestuft werden.
+    """
+    PRIORITAET = {logging.CRITICAL: 2, logging.ERROR: 3, logging.WARNING: 4, logging.INFO: 6, logging.DEBUG: 7}
+
+    def format(self, record):
+        p = self.PRIORITAET.get(record.levelno, 6)
+        return "\n".join(f"<{p}>{zeile}" for zeile in super().format(record).splitlines())
+
+
+def _stderr_ist_journal() -> bool:
+    """True, wenn stderr direkt mit journald verbunden ist (systemd setzt JOURNAL_STREAM=dev:inode)."""
+    js = os.environ.get("JOURNAL_STREAM")
+    if not js:
+        return False
+    try:
+        dev, ino = (int(x) for x in js.split(":"))
+        st = os.fstat(sys.stderr.fileno())
+        return st.st_dev == dev and st.st_ino == ino
+    except (ValueError, OSError):
+        return False
+
+
+def _logging_einrichten(level: str):
+    handler = logging.StreamHandler(sys.stderr)
+    if _stderr_ist_journal():
+        handler.setFormatter(_JournalFormatter("%(message)s"))
+    else:
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s"))
+    logging.basicConfig(level=level.upper(), handlers=[handler])
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Mahalanobis-Anomalie-Service für VictoriaMetrics")
     p.add_argument("-c", "--config", required=True, help="Pfad zur YAML-Konfiguration")
     p.add_argument("--once", action="store_true", help="nur einen Lauf ausführen")
     p.add_argument("--dry-run", action="store_true", help="nichts schreiben, Ergebnis nur protokollieren")
     p.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
+    p.add_argument("--state-file", help="überschreibt schedule.state_file (z. B. je Konfiguration eigene Datei)")
+    p.add_argument("--name", help="Name dieser Konfiguration; erscheint im Log und als Label "
+                                  "'konfiguration' an den Service-Metriken")
     args = p.parse_args(argv)
 
-    logging.basicConfig(level=args.log_level.upper(),
-                        format="%(asctime)s %(levelname)-7s %(message)s")
-    cfg = lade_config(args.config)
+    _logging_einrichten(args.log_level)
+    try:
+        cfg = lade_config(args.config)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        # Exit-Code 3 = Konfigurationsfehler; die systemd-Unit startet dann nicht endlos neu
+        log.error("Konfiguration %s fehlerhaft: %s", args.config, e)
+        return 3
+    if args.state_file:
+        cfg["schedule"]["state_file"] = args.state_file
+    cfg["name"] = args.name
     service = MahalanobisService(cfg, dry_run=args.dry_run)
-    log.info("Gestartet: %d Merkmal(e) %s, Gruppierung nach %s, Intervall %gs",
-             len(service.merkmale), service.merkmale, service.group_labels, cfg["schedule"]["interval"])
+    log.info("Gestartet%s: %d Merkmal(e) %s, Gruppierung nach %s, Intervall %gs, Konfiguration %s",
+             f" ({args.name})" if args.name else "", len(service.merkmale), service.merkmale,
+             service.group_labels, cfg["schedule"]["interval"], args.config)
     if cfg["reference"]["include_recent"]:
         log.info("Referenz wird je Zeitpunkt t um die vorhergehenden Messpunkte t-1 ... t-%d ergänzt",
                  cfg["reference"]["include_recent"])

@@ -33,18 +33,20 @@ group_labels: [instance]
 
 metrics:
   # ---------------------------------------------------------------- CPU und Last
+  # Momentanwerte (cpu, system, mem) werden über 5 min gemittelt – gleiche Zeitskala wie die
+  # rate(...[5m])-Merkmale, sonst wirken zeitliche Versätze wie gestörte Zusammenhänge.
   # CPU-Auslastung gesamt in % (report_active = false, daher 100 - idle)
-  cpu_usage:        '100 - max by (instance) (cpu_usage_idle{cpu="cpu-total"})'
+  cpu_usage:        '100 - max by (instance) (avg_over_time(cpu_usage_idle{cpu="cpu-total"}[5m]))'
   # Anteil I/O-Wait in %: CPU wartet auf Platte
-  cpu_iowait:       'max by (instance) (cpu_usage_iowait{cpu="cpu-total"})'
+  cpu_iowait:       'max by (instance) (avg_over_time(cpu_usage_iowait{cpu="cpu-total"}[5m]))'
   # Load (5 min) je CPU-Kern: > 1 = mehr lauffähige Prozesse als Kerne
-  load_per_cpu:     'max by (instance) (system_load5) / max by (instance) (system_n_cpus)'
+  load_per_cpu:     'max by (instance) (avg_over_time(system_load5[5m])) / max by (instance) (system_n_cpus)'
   # Kontextwechsel pro Sekunde
   context_switches: 'sum by (instance) (rate(kernel_context_switches[5m]))'
 
   # ---------------------------------------------------------------- Speicher
   # verfügbarer Arbeitsspeicher in %
-  mem_available:    'max by (instance) (mem_available_percent)'
+  mem_available:    'max by (instance) (avg_over_time(mem_available_percent[5m]))'
   # Major Page Faults pro Sekunde: Seiten müssen von Platte/Swap nachgeladen werden (Speicherdruck)
   major_faults:     'sum by (instance) (rate(kernel_vmstat_pgmajfault[5m]))'
 

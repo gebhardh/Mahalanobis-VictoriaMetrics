@@ -88,7 +88,7 @@ def bereinige_referenz(
     for i in range(iterationen):
         mu, cov = _schaetze_lage_und_kovarianz(X[maske], robust, support_fraction)
         diff = X - mu
-        d = np.sqrt(np.einsum("ij,jk,ik->i", diff, np.linalg.pinv(cov), diff))
+        d = np.sqrt(np.einsum("ij,jk,ik->i", diff, _inverse(cov), diff))
         neu = d <= grenze
         info["iterationen"] = i + 1
         if neu.sum() <= len(aktiv):          # nie (fast) alles entfernen
@@ -100,12 +100,28 @@ def bereinige_referenz(
     return ref_df[maske], info
 
 
+def _inverse(cov: np.ndarray) -> np.ndarray:
+    """
+    (Pseudo-)Inverse der Kovarianzmatrix, numerisch stabil über die Korrelationsmatrix:
+    Sigma = S R S  =>  Sigma^-1 = S^-1 R^-1 S^-1  (S = Diagonale der Standardabweichungen).
+
+    Direkt angewandt verwirft pinv() alle Richtungen mit Eigenwert < 1e-15 * größter Eigenwert.
+    Liegen Merkmale um viele Größenordnungen auseinander (z. B. Latenz ~1e-4 s, Bytes ~1e3/s),
+    fielen dadurch ganze Merkmale aus der Distanz. Die Korrelationsmatrix hat Eigenwerte in
+    der Größenordnung 0..p; abgeschnitten werden nur echte Kollinearitäten.
+    """
+    cov = np.atleast_2d(cov)
+    sd = np.sqrt(np.clip(np.diag(cov), 0, None))
+    sd = np.where(sd > 0, sd, 1.0)
+    skal = np.outer(sd, sd)
+    return np.linalg.pinv(cov / skal) / skal
+
+
 def _d2(diff: np.ndarray, cov: np.ndarray) -> np.ndarray:
     """Quadrierte Mahalanobis-Distanz für jede Zeile von diff."""
     if diff.shape[1] == 0:
         return np.zeros(diff.shape[0])
-    cov_inv = np.linalg.pinv(cov)
-    return np.einsum("ij,jk,ik->i", diff, cov_inv, diff)
+    return np.einsum("ij,jk,ik->i", diff, _inverse(cov), diff)
 
 
 def mahalanobis_analyse(
@@ -152,7 +168,7 @@ def mahalanobis_analyse(
 
     mu, cov = _schaetze_lage_und_kovarianz(ref, robust, support_fraction)
     diff = probe - mu
-    cov_inv = np.linalg.pinv(cov)
+    cov_inv = _inverse(cov)
 
     # Distanz
     d2 = np.einsum("ij,jk,ik->i", diff, cov_inv, diff)

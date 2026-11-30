@@ -17,7 +17,11 @@
 #   python mahalanobis_service.py -c config.yml --once             # ein Lauf (Cron, Test)
 #   python mahalanobis_service.py -c config.yml --once --dry-run   # nichts schreiben, nur protokollieren
 #   --log-level DEBUG|INFO|WARNING|ERROR   (Standard: Umgebungsvariable LOG_LEVEL, sonst INFO)
-#   Exit-Code bei --once: 0 = ok, 1 = mindestens eine Instanz mit Fehler, 2 = Lauf fehlgeschlagen
+#   --state-file PFAD   überschreibt schedule.state_file (z. B. eigene Datei je Konfiguration)
+#   --name NAME         Name der Konfiguration; erscheint im Log, als Label konfiguration="NAME"
+#                       an den Service-Metriken und in der ServiceNow-Event-Klasse
+#   Exit-Codes: 0 = ok, 1 = mindestens eine Instanz mit Fehler (--once),
+#               2 = Lauf fehlgeschlagen (--once), 3 = Konfiguration fehlerhaft
 # =============================================================================
 
 
@@ -168,3 +172,50 @@ output:
   input_prefix: mahalanobis_input_
   service_metrics: true     # <prefix>_service_instanzen{status=ok|uebersprungen|fehler}
                             # und <prefix>_service_laufdauer_sekunden schreiben
+
+
+# -----------------------------------------------------------------------------
+# Optional: Ausgabe an einen ServiceNow MID Server (servicenow_export.py)
+# -----------------------------------------------------------------------------
+# Events   -> Event Management: ein Alert je Instanz; Update bei Änderung, Clear bei Ende
+# Metriken -> Metric Intelligence: mahalanobis_d und mahalanobis_anomalie je Messpunkt
+# Ausgeschaltet, solange url leer ist. Fehler beim Senden beeinträchtigen die Analyse nicht;
+# nicht zugestellte Events werden im nächsten Lauf erneut gesendet, Metriken nicht.
+# Mit state_file wird der Event-Zustand in <state_file-Name>.servicenow.json gespeichert.
+servicenow:
+  url: null                       # MID Web Server, z. B. https://mid01.example.de:8097
+                                  # (muss mit http:// oder https:// beginnen)
+  events: true                    # Events senden (events und metrics nicht beide false)
+  metrics: false                  # Metriken senden
+  metrics_merkmale: false         # zusätzlich z-Wert je Merkmal als Metrik
+  events_pfad: /api/mid/em/jsonv2
+  metrics_pfad: /api/mid/sa/metrics
+
+  # Anmeldung: Basic Auth, eigene Header und/oder Client-Zertifikat (mTLS)
+  username: null                  # z. B. mahalanobis
+  password: null                  # z. B. ${SN_MID_PASSWORD}
+  headers: {}                     # z. B. {Authorization: "..."} für API-Key-Anmeldung
+  client_cert: null               # mTLS: Zertifikat (PEM), nur zusammen mit client_key
+  client_key: null                # mTLS: Schlüssel (PEM)
+  verify_tls: true                # true, false oder Pfad zu einem CA-Bundle
+  timeout: 30s
+
+  # Event-Felder
+  source: Mahalanobis             # Feld source
+  event_class: null               # null = mahalanobis_service/<--name>, ohne --name: .../default
+  node_label: null                # Label für das Feld node; null = erstes group_label (instance)
+  node_ohne_port: true            # instance "host:9100" -> node "host" (CI-Zuordnung)
+  resource_label: modell          # Label, das als Feld resource dient
+  dashboard_url: null             # Link im Event; Platzhalter {<label>} (z. B. {instance}, {modell})
+                                  # und {konfiguration} werden ersetzt, z. B.
+                                  # https://grafana.example.de/d/mahalanobis-anomalie?var-instance={instance}&var-modell={modell}
+
+  # Wann ein Event entsteht
+  fenster: 15m                    # betrachteter Zeitraum am Ende jedes Laufs
+  anteil_min: 0.5                 # Mindestanteil anomaler Punkte im Fenster (0 < Wert <= 1)
+  bestaetigung_laeufe: 2          # so viele Läufe in Folge, bevor ein Event entsteht (>= 1)
+  kritisch_faktor: 2.0            # D >= Faktor x Schwelle (Median der anomalen Punkte) -> kritisch (> 1)
+  severity:                       # ServiceNow-Schweregrad: 1 Critical, 2 Major, 3 Minor, 4 Warning, 5 OK
+    anomalie: 3
+    kritisch: 2
+    betriebszustand: 4            # in der Referenz konstantes Merkmal weicht ab

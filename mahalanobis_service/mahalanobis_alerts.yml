@@ -123,22 +123,24 @@ groups:
       # F) Für eine Instanz kommen keine Analysewerte mehr (MetricsQL lag(), nur VictoriaMetrics)
       #    Ursachen: Instanz liefert keine Rohdaten, zu wenig Referenzpunkte, Query-Problem
       - alert: MahalanobisKeineDaten
-        expr: lag(mahalanobis_d[1d]) > 1800
+        # min je Instanz und Modell: eine nach Label-Änderung verwaiste alte Reihe löst keinen Alarm aus
+        expr: min by (instance, modell) (lag(mahalanobis_d[1d])) > 1800
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.instance }}: seit {{ $value | humanizeDuration }} keine Analysewerte"
+          summary: "{{ $labels.instance }} ({{ $labels.modell }}): seit {{ $value | humanizeDuration }} keine Analysewerte"
           description: >-
             Für {{ $labels.instance }} werden keine Ergebnisse mehr geschrieben. Rohdaten der Instanz
             und Log des Service prüfen (übersprungen wegen fehlender Merkmale oder Referenzpunkte?).
 
       # G) Service läuft nicht (keine Laufmetrik mehr)
       - alert: MahalanobisServiceInaktiv
-        expr: lag(mahalanobis_service_laufdauer_sekunden[1d]) > 1800
+        # min je Konfiguration: eine nach Label-Änderung verwaiste alte Reihe löst keinen Alarm aus
+        expr: min by (konfiguration) (lag(mahalanobis_service_laufdauer_sekunden[1d])) > 1800
         labels:
           severity: warning
         annotations:
-          summary: "Mahalanobis-Service seit {{ $value | humanizeDuration }} ohne Lauf"
+          summary: "Mahalanobis-Service {{ $labels.konfiguration }} seit {{ $value | humanizeDuration }} ohne Lauf"
           description: "Prozess/Container von mahalanobis_service.py und Erreichbarkeit von VictoriaMetrics prüfen."
 
       # H) Service meldet Fehler oder übersprungene Instanzen

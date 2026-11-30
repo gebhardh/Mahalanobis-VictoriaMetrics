@@ -4,7 +4,7 @@ Erzeugt die Word- und PDF-Fassung der Modelldokumentation aus README.md.
 
   README.md  ->  Mahalanobis-Anomalieerkennung – Modelldokumentation.md   (Kopie)
              ->  Mahalanobis-Anomalieerkennung – Modelldokumentation.docx (pandoc)
-             ->  Modelldokumentation.pdf, Mahalanobis-Anomalieerkennung – Doku.pdf (LibreOffice)
+             ->  Modelldokumentation.pdf (LibreOffice)
 
 Aufruf aus dem Wurzelverzeichnis des Repos:
   python doku/doku_bauen.py
@@ -42,7 +42,7 @@ QUELLE = REPO / "README.md"
 NAME = "Mahalanobis-Anomalieerkennung – Modelldokumentation"
 MD_KOPIE = REPO / f"{NAME}.md"
 DOCX = REPO / f"{NAME}.docx"
-PDFS = [REPO / "Modelldokumentation.pdf", REPO / "Mahalanobis-Anomalieerkennung – Doku.pdf"]
+PDFS = [REPO / "Modelldokumentation.pdf"]
 DOT = REPO / "doku" / "datenfluss.dot"
 
 DPI = 250

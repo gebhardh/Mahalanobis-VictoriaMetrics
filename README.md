@@ -257,8 +257,7 @@ Zur Wirkung auf die Erkennung siehe Abschnitt „Keine aktuellen Messpunkte in d
 | Analyse oder Schreiben für eine Instanz schlägt fehl | nur diese Instanz, Status `fehler`, Zeitfenster wird im nächsten Lauf wiederholt (nicht bei einer Instanz, die noch nie erfolgreich verarbeitet wurde: sie beginnt wieder mit einem Intervall) |
 | ServiceNow nicht erreichbar | Analyse und Schreiben nach VictoriaMetrics laufen weiter; Events werden im nächsten Lauf erneut gesendet, Metriken nicht |
 | VictoriaMetrics nicht erreichbar | Lauf abgebrochen, nächster Versuch im nächsten Intervall |
-| Fehler in der Konfiguration | Start mit einzeiliger Fehlermeldung abgebrochen, Exit-Code 3; der systemd-Dienst wird dann nicht neu gestartet |
-| ungültiger Wert in `analysis` (`schwelle`, `quantil`, `support_fraction`) oder `robust: true` ohne scikit-learn | wird beim Start nicht geprüft; jede Instanz endet in jedem Lauf mit Status `fehler` |
+| Fehler in der Konfiguration, auch ungültige Werte in `analysis` oder `robust: true` ohne scikit-learn | Start mit einzeiliger Fehlermeldung abgebrochen, Exit-Code 3; der systemd-Dienst wird dann nicht neu gestartet |
 
 ### Ausführung
 

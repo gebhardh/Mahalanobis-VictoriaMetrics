@@ -126,6 +126,26 @@ def _zusammenfuehren(basis: dict, neu: dict) -> dict:
     return out
 
 
+def _pruefe_analysis(a: dict) -> None:
+    """Prüft den Abschnitt analysis, damit Fehler beim Start auffallen und nicht erst in jedem Lauf."""
+    if a["schwelle"] not in ("chi2", "empirisch"):
+        raise ValueError(f"config: analysis.schwelle muss 'chi2' oder 'empirisch' sein, nicht {a['schwelle']!r}.")
+    q = a["quantil"]
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not 0 < q < 1:
+        raise ValueError(f"config: analysis.quantil muss zwischen 0 und 1 liegen (z. B. 0.99), nicht {q!r}.")
+    if not isinstance(a["robust"], bool):
+        raise ValueError(f"config: analysis.robust muss true oder false sein, nicht {a['robust']!r}.")
+    sf = a["support_fraction"]
+    if sf is not None and (isinstance(sf, bool) or not isinstance(sf, (int, float)) or not 0 < sf <= 1):
+        raise ValueError(f"config: analysis.support_fraction muss zwischen 0 und 1 liegen (z. B. 0.9), nicht {sf!r}.")
+    if a["robust"]:
+        try:
+            import sklearn.covariance  # noqa: F401
+        except ImportError:
+            raise ValueError("config: analysis.robust: true benötigt scikit-learn "
+                             "(pip install scikit-learn).") from None
+
+
 def lade_config(pfad: str) -> dict:
     """Liest die YAML-Config; ${VAR} wird durch Umgebungsvariablen ersetzt (für Passwörter)."""
     text = os.path.expandvars(Path(pfad).read_text(encoding="utf-8"))
@@ -166,6 +186,7 @@ def lade_config(pfad: str) -> dict:
         raise ValueError(f"config: reference.clean_iterations muss eine ganze Zahl >= 1 sein, nicht {it!r}.")
     if cfg["schedule"]["interval"] < cfg["schedule"]["step"]:
         raise ValueError("config: schedule.interval muss >= schedule.step sein.")
+    _pruefe_analysis(cfg["analysis"])
     cfg["servicenow"] = pruefe_servicenow(cfg.get("servicenow"), dauer_s)
     return cfg
 
@@ -287,11 +308,11 @@ class MahalanobisService:
                     mehrdeutig.add(schluessel)
                     continue
                 spalten[merkmal] = pd.Series(werte, index=pd.to_datetime(ts, unit="s", utc=True))
-        for schluessel in mehrdeutig:
-            daten.pop(schluessel, None)
             if ohne_label:
                 log.warning("Query für %r: %d Zeitreihe(n) ohne Label(s) %s ignoriert",
                             merkmal, ohne_label, self.group_labels)
+        for schluessel in mehrdeutig:
+            daten.pop(schluessel, None)
 
         frames = {}
         for schluessel, spalten in daten.items():

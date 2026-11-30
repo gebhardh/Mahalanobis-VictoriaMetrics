@@ -1,0 +1,170 @@
+# =============================================================================
+# Vollständige Konfiguration für mahalanobis_service.py
+# =============================================================================
+# Enthält ALLE Parameter, die der Service auswertet. Jeder Wert ist mit dem
+# Standardwert gesetzt (siehe STANDARD in mahalanobis_service.py), sofern nicht
+# anders vermerkt. Fehlt ein Parameter in der Datei, gilt der Standardwert.
+#
+# Allgemein
+#   ${VARIABLE}  wird beim Laden durch die Umgebungsvariable ersetzt (z. B. Passwörter).
+#                Nicht gesetzte Variablen bleiben unverändert als Text stehen.
+#   Dauern       Zahl (= Sekunden) oder Text mit Einheiten ms, s, m, h, d, w,
+#                auch kombiniert: 30s, 5m, 1h, 7d, 1h30m, 2w
+#   null / leer  Parameter ist ausgeschaltet bzw. nicht gesetzt.
+#
+# Aufruf (keine Config-Parameter, nur zur Übersicht)
+#   python mahalanobis_service.py -c config.yml                    # Dauerbetrieb
+#   python mahalanobis_service.py -c config.yml --once             # ein Lauf (Cron, Test)
+#   python mahalanobis_service.py -c config.yml --once --dry-run   # nichts schreiben, nur protokollieren
+#   --log-level DEBUG|INFO|WARNING|ERROR   (Standard: Umgebungsvariable LOG_LEVEL, sonst INFO)
+#   Exit-Code bei --once: 0 = ok, 1 = mindestens eine Instanz mit Fehler, 2 = Lauf fehlgeschlagen
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# Verbindung zu VictoriaMetrics
+# -----------------------------------------------------------------------------
+victoriametrics:
+  # Basis-URL zum Lesen; /api/v1/query_range wird angehängt.
+  #   Single-Node: http://<host>:8428
+  #   Cluster:     http://<vmselect>:8481/select/<tenant>/prometheus
+  read_url: http://localhost:8428
+
+  # Vollständige URL zum Schreiben (Prometheus-Textformat).
+  #   Single-Node: http://<host>:8428/api/v1/import/prometheus
+  #   Cluster:     http://<vminsert>:8480/insert/<tenant>/prometheus/api/v1/import/prometheus
+  write_url: http://localhost:8428/api/v1/import/prometheus
+
+  # Authentifizierung (gilt für Lesen und Schreiben). Entweder Basic Auth ODER Bearer-Token.
+  # username gesetzt  -> Basic Auth mit username/password (password darf leer sein)
+  # bearer_token      -> Header "Authorization: Bearer <token>"
+  username: null              # z. B. mahalanobis
+  password: null              # z. B. ${VM_PASSWORD}
+  bearer_token: null          # z. B. ${VM_TOKEN}
+
+  timeout: 60s                # HTTP-Timeout je Anfrage
+  verify_tls: true            # true, false (nicht empfohlen) oder Pfad zu einem CA-Bundle,
+                              # z. B. /etc/ssl/certs/interne-ca.pem
+  max_points_per_query: 10000 # Punkte je Zeitreihe und Teilabfrage; längere Zeiträume
+                              # (v. a. die Referenz) werden in mehreren Abfragen gelesen.
+                              # VictoriaMetrics-Grenze: -search.maxPointsPerTimeseries (Std. 30000)
+
+
+# -----------------------------------------------------------------------------
+# Zeitplan der Läufe
+# -----------------------------------------------------------------------------
+schedule:
+  interval: 5m        # Abstand der Läufe; Läufe starten auf vollen Vielfachen (z. B. :00, :05, ...).
+                      # Muss >= step sein.
+  step: 1m            # Auflösung der gelesenen Messdaten = Auflösung der Ergebnis-Metriken
+  delay: 1m           # Abstand zu "jetzt", damit spät eintreffende Daten schon vorliegen
+  max_catchup: 1h     # nach einer Unterbrechung höchstens so weit zurück nachrechnen
+  state_file: null    # JSON-Datei mit dem zuletzt verarbeiteten Zeitpunkt je Instanz;
+                      # überlebt Neustarts. Im Container z. B. /data/state.json
+                      # null = nur im Speicher; nach einem Neustart wird nur das letzte
+                      # Intervall bewertet, Lücken davor bleiben ohne Ergebnis
+
+
+# -----------------------------------------------------------------------------
+# Referenzmodell (Normalbetrieb)
+# -----------------------------------------------------------------------------
+reference:
+  # --- Variante 1: gleitende Referenz (Standard) -----------------------------
+  # Die letzten <window>, endend <end_offset> vor jetzt. Passt sich langsamen
+  # Veränderungen an.
+  window: 7d
+  end_offset: 1h
+
+  # --- Variante 2: feste Referenz ---------------------------------------------
+  # Ein bekannter Zeitraum im Normalbetrieb. Wenn gesetzt, ersetzen start/end
+  # window und end_offset. Nur gemeinsam angeben (ISO-8601, mit Zeitzone).
+  start: null         # z. B. "2026-10-01T00:00:00+02:00"
+  end: null           # z. B. "2026-10-08T00:00:00+02:00"
+
+  step: null          # Auflösung der Referenz; null = schedule.step.
+                      # Gröber (z. B. 5m) spart Abfragen und Speicher bei langen Fenstern.
+  refresh: 1h         # Referenz so oft neu laden und Lage/Kovarianz neu schätzen
+  min_points: 100     # Instanzen mit weniger vollständigen Referenzpunkten werden übersprungen.
+                      # Muss deutlich größer als die Anzahl der Merkmale sein, sonst ist die
+                      # Kovarianz instabil (config.example.yml verwendet 200).
+
+  # Referenz je bewertetem Zeitpunkt t um die vorhergehenden Messpunkte t-1 ... t-N
+  # ergänzen. 0 = aus. Achtung: Bei anhaltenden Störungen gelangen gestörte Punkte in
+  # die Referenz und dämpfen D; erreichbar ist höchstens D ≈ Wurzel(Referenzpunkte / N).
+  # Bei 7 Tagen Referenz (≈ 10.000 Punkte) unkritisch, bei kurzer Referenz nicht verwenden.
+  include_recent: 0
+
+  # Iterative Bereinigung: Modell schätzen, Referenzpunkte mit
+  # D > Wurzel(chi2(clean_quantile, p)) entfernen, neu schätzen, wiederholen.
+  # Hoch wählen (0.999 oder 0.9999), sonst fallen seltene, aber normale Spitzen heraus.
+  # null = aus. Die empirische Schwelle wird dann auf der bereinigten Referenz berechnet.
+  clean_quantile: null    # z. B. 0.999 (0 < Wert < 1)
+  clean_iterations: 3     # maximale Anzahl Durchgänge (ganze Zahl >= 1)
+
+
+# -----------------------------------------------------------------------------
+# Analyse
+# -----------------------------------------------------------------------------
+analysis:
+  quantil: 0.99       # Quantil für die Anomalie-Schwelle (0 < Wert < 1).
+                      # Höher = weniger Alarme (0.999 ≈ 1 Fehlalarm je 1000 Punkte im Normalbetrieb)
+  schwelle: chi2      # chi2      : Wurzel des chi²-Quantils mit p Freiheitsgraden
+                      #             (setzt annähernd normalverteilte Referenz voraus)
+                      # empirisch : Quantil der Distanzen der Referenzpunkte
+                      #             (empfohlen bei Tagesgang, schiefen Verteilungen, robust: true)
+  robust: false       # true: robuste Lage/Kovarianz mit MinCovDet (benötigt scikit-learn)
+  support_fraction: null  # nur bei robust: true – Anteil der Referenzpunkte für die Schätzung.
+                          # null ≈ 0.5: bei Tagesgang oft nur die ruhige Phase -> normale Last
+                          # gilt als anomal. Empfehlung: 0.9 zusammen mit schwelle: empirisch
+
+
+# -----------------------------------------------------------------------------
+# Gruppierung
+# -----------------------------------------------------------------------------
+# Labels aus dem Query-Ergebnis, nach denen gruppiert wird. Jede Kombination wird
+# getrennt analysiert (eigenes Referenzmodell), und die Labels werden in die neuen
+# Metriken übernommen. Darf nicht leer sein; alle Queries müssen diese Labels behalten.
+group_labels: [instance]
+# Beispiel mit mehreren Labels:
+# group_labels: [instance, job]
+
+
+# -----------------------------------------------------------------------------
+# Merkmale: Name -> PromQL/MetricsQL-Query (mindestens eines, keine Standardwerte)
+# -----------------------------------------------------------------------------
+# - Jede Query muss genau EINE Zeitreihe je Gruppe liefern und die group_labels
+#   behalten, also ggf. mit "by (instance)" aggregieren.
+# - Zähler (*_bytes, *_total, ...) immer mit rate(): Der Rohwert bildet nur die
+#   verstrichene Zeit ab, und ein Zähler-Reset erscheint als massive Anomalie.
+# - Der Merkmalsname erscheint als Label merkmal="..." in den Ergebnis-Metriken.
+metrics:
+  system_load5:     'avg by (instance) (system_load5)'
+  mem_used_percent: 'avg by (instance) (mem_used_percent)'
+  diskio_io_wait:   'avg by (instance) (diskio_io_await)'
+  net_recv:         'avg by (instance) (rate(net_bytes_recv[5m]))'
+  net_sent:         'avg by (instance) (rate(net_bytes_sent[5m]))'
+  diskio_read:      'avg by (instance) (rate(diskio_read_bytes[5m]))'
+  diskio_write:     'avg by (instance) (rate(diskio_write_bytes[5m]))'
+  # Weitere Beispiele:
+  # cpu_usage:   '100 - avg by (instance) (cpu_usage_idle{cpu="cpu-total"})'
+  # load_sprung: 'avg by (instance) (deriv(system_load5[5m]))'   # erkennt plötzliche Sprünge
+
+
+# -----------------------------------------------------------------------------
+# Ausgabe
+# -----------------------------------------------------------------------------
+output:
+  # Feste Labels für alle neuen Metriken. Die group_labels (z. B. instance) kommen
+  # automatisch aus dem Query-Ergebnis und dürfen hier NICHT stehen.
+  labels:
+    modell: mahalanobis_v1
+    # umgebung: produktion
+
+  prefix: mahalanobis       # -> mahalanobis_d, mahalanobis_d2, mahalanobis_schwelle_d,
+                            #    mahalanobis_anomalie, mahalanobis_z{merkmal=...}, ...
+                            # Bei Änderung auch Alert-Regeln und Dashboard anpassen.
+  mit_messwert: false       # zusätzlich <prefix>_messwert{merkmal=...} schreiben
+  write_input: false        # Eingangsdaten zusätzlich als <input_prefix><merkmal> schreiben
+  input_prefix: mahalanobis_input_
+  service_metrics: true     # <prefix>_service_instanzen{status=ok|uebersprungen|fehler}
+                            # und <prefix>_service_laufdauer_sekunden schreiben

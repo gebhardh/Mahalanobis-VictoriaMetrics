@@ -1,0 +1,59 @@
+# Mahalanobis-Anomalieerkennung für vmagent-Instanzen (getestet mit vmagent v1.106.1).
+# Einsatz als eigene Konfiguration:
+#   sudo mahalanobis-neu vmagent   ->  Inhalt hierher kopieren und anpassen
+#
+# Anpassen:
+#   - read_url / write_url: die VictoriaMetrics, in der die vmagent-Metriken gespeichert sind
+#   - job="vmagent": Job-Name aus deiner Scrape-Konfiguration
+#   - output.labels: modell/funktion für die Auswahl im Dashboard
+
+victoriametrics:
+  read_url: http://localhost:8428
+  write_url: http://localhost:8428/api/v1/import/prometheus
+
+schedule: {interval: 5m, step: 1m, delay: 1m}
+reference:
+  window: 7d
+  end_offset: 1d          # Störungen unter 1 Tag gelangen nicht in die Referenz
+  min_points: 1000
+  clean_quantile: 0.999   # Wartungsfenster und Ausfälle aus der Referenz entfernen
+analysis:
+  schwelle: empirisch     # Metriken nicht normalverteilt (Tagesgang, Spitzen)
+
+metrics:
+  # --- Eingang ---
+  # Scrape-Volumen: abgefragte Samples pro Sekunde
+  scraped_samples: 'sum by (instance) (rate(vm_promscrape_scraped_samples_sum{job="vmagent"}[5m]))'
+  # Scrape-Dauer: mittlere Dauer eines Scrapes in Sekunden (langsame/überlastete Ziele)
+  scrape_duration: 'sum by (instance) (rate(vm_promscrape_scrape_duration_seconds_sum{job="vmagent"}[5m])) / clamp_min(sum by (instance) (rate(vm_promscrape_scrape_duration_seconds_count{job="vmagent"}[5m])), 0.001)'
+  # Churn: verschwundene Zeitreihen pro Sekunde (Stale-Markierungen)
+  stale_samples:   'sum by (instance) (rate(vm_promscrape_stale_samples_created_total{job="vmagent"}[5m]))'
+  # Push-Eingang: über HTTP-APIs empfangene Zeilen pro Sekunde (Import, Remote-Write, Influx ...)
+  push_rows:       'sum by (instance) (rate(vmagent_rows_inserted_total{job="vmagent"}[5m]))'
+  # --- Ausgang (Remote-Write, über alle Ziele summiert) ---
+  # weitergeleitete Zeilen pro Sekunde (nach Relabeling)
+  rw_rows:         'sum by (instance) (rate(vmagent_remotewrite_rows_pushed_after_relabel_total{job="vmagent"}[5m]))'
+  # gesendete Bytes pro Sekunde
+  rw_bytes:        'sum by (instance) (rate(vmagent_remotewrite_bytes_sent_total{job="vmagent"}[5m]))'
+  # mittlere Dauer eines Remote-Write-Requests in Sekunden
+  rw_latency:      'sum by (instance) (rate(vmagent_remotewrite_duration_seconds_sum{job="vmagent"}[5m])) / clamp_min(sum by (instance) (rate(vmagent_remotewrite_duration_seconds_count{job="vmagent"}[5m])), 0.001)'
+  # Rückstau: noch nicht gesendete Daten in Bytes (5-min-Mittel)
+  pending_bytes:   'sum by (instance) (avg_over_time(vmagent_remotewrite_pending_data_bytes{job="vmagent"}[5m]))'
+  # --- Ressourcen ---
+  # CPU: Anteil der verfügbaren Kerne (0..1)
+  cpu_usage:       'sum by (instance) (rate(process_cpu_seconds_total{job="vmagent"}[5m])) / max by (instance) (process_cpu_cores_available{job="vmagent"})'
+  # Speicher: Anteil des belegten am verfügbaren Arbeitsspeicher (0..1)
+  memory_usage:    'max by (instance) (process_resident_memory_bytes{job="vmagent"}) / max by (instance) (vm_available_memory_bytes{job="vmagent"})'
+
+output:
+  labels: {modell: vmagent, funktion: erfassung}
+
+# Hinweise
+# - Nutzt ein vmagent keine Push-APIs, ist push_rows konstant 0. Das Merkmal wird dann
+#   automatisch aus der Distanz ausgeschlossen; jeder Wert > 0 erscheint als
+#   mahalanobis_konstant_abweichung{merkmal="push_rows"} (Alert D).
+# - Bewusst NICHT als Merkmal aufgenommen (besser als einfache Alert-Regel, da fast immer 0):
+#     vm_promscrape_scrapes_failed_total, vmagent_remotewrite_packets_dropped_total,
+#     vmagent_remotewrite_samples_dropped_total, vm_persistentqueue_bytes_dropped_total,
+#     vm_promscrape_targets{status="down"}
+#   Beispiel: sum by (instance) (rate(vmagent_remotewrite_packets_dropped_total[5m])) > 0

@@ -1,0 +1,70 @@
+# OpenSearch-Merkmale für mahalanobis_service.py (eingebunden über opensearch.queries_file)
+#
+# Beispiel: Web-/Applikationsserver mit Zugriffs-Logs (weblogs-*) und Systemmetriken (metricbeat-*).
+# Feldnamen nach Elastic Common Schema (ECS) – an das eigene Mapping anpassen, z. B. mit
+#   GET weblogs-*/_mapping   bzw. in OpenSearch Dashboards unter "Discover".
+#
+# Je Merkmal wird über ein Zeitraster der Länge schedule.step (Referenz: reference.step) aggregiert,
+# getrennt je Gruppe (Label -> Feld). Der Wert zum Zeitpunkt t aggregiert die Dokumente in [t - step, t),
+# also wie PromQL "über die letzte step-Dauer". Gruppierungsfelder müssen aggregierbar sein
+# (Typ keyword, nicht text – bei dynamischem Mapping meist "<feld>.keyword").
+#
+# Schlüssel (je Merkmal; was unter "standard" steht, gilt für alle Merkmale, die es nicht selbst setzen):
+#   index        Index oder Muster, mehrere mit Komma: "weblogs-*,applogs-*"
+#   zeitfeld     Datumsfeld (Standard @timestamp)
+#   gruppierung  Label -> Feld; Labels müssen genau den group_labels der Konfiguration entsprechen.
+#                Die Werte werden als Labels (z. B. instance) an die Ergebnis-Metriken geschrieben.
+#   filter       Einschränkung in Lucene-Syntax (wie in der Suchzeile von OpenSearch Dashboards)
+#   query        Einschränkung als OpenSearch Query DSL (zusätzlich zu filter), z. B.
+#                  query: {terms: {"http.response.status_code": [500, 502, 503]}}
+#   aggregation  count | value_count | sum | avg | min | max | cardinality | percentile
+#   feld         Feld für die Aggregation (nicht bei count)
+#   perzentil    nur bei percentile, z. B. 95
+#   pro_sekunde  true: count/sum/value_count durch die Intervalllänge teilen (Rate wie rate() in PromQL)
+#   glaettung    gleitender Mittelwert über diese Dauer, z. B. 5m (wie avg_over_time[5m]);
+#                sinnvoll bei seltenen Ereignissen und verrauschten Werten
+#   leer         Wert für Intervalle ohne Dokumente: 0 oder nan.
+#                Standard: 0 bei count, value_count, sum, cardinality (keine Fehler = 0 Fehler),
+#                          nan bei avg, min, max, percentile (keine Anfrage = keine Latenz, Zeitpunkt entfällt)
+
+standard:
+  index: "weblogs-*"
+  zeitfeld: "@timestamp"
+  gruppierung:
+    instance: host.name
+
+merkmale:
+  anfragen_pro_s:
+    aggregation: count
+    pro_sekunde: true
+
+  fehler_pro_s:
+    aggregation: count
+    filter: 'log.level:error'
+    pro_sekunde: true
+    glaettung: 5m          # einzelne Fehler sind selten: geglättet statt 0/1-Sprünge
+
+  latenz_p95_ms:
+    aggregation: percentile
+    feld: http.response.time_ms
+    perzentil: 95
+
+  latenz_avg_ms:
+    aggregation: avg
+    feld: http.response.time_ms
+
+  bytes_pro_s:
+    aggregation: sum
+    feld: http.response.bytes
+    pro_sekunde: true
+
+  benutzer:
+    aggregation: cardinality
+    feld: user.id
+
+  cpu:
+    index: "metricbeat-*"
+    filter: 'event.dataset:system.cpu'
+    aggregation: avg
+    feld: system.cpu.total.norm.pct
+    glaettung: 5m

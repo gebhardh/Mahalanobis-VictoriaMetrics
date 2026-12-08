@@ -1,0 +1,63 @@
+# Mahalanobis-Anomalieerkennung mit OpenSearch als Datenquelle.
+# Gelesen wird aus OpenSearch, geschrieben weiterhin nach VictoriaMetrics – Alerts, Grafana-Dashboard
+# und ServiceNow-Output funktionieren unverändert.
+#
+# Installation als eigene Konfiguration (Dienst mahalanobis@weblogs):
+#   sudo install -m 640 -o root -g mahalanobis beispiele/opensearch-weblogs.yml /etc/mahalanobis/weblogs.yml
+#   sudo install -m 640 -o root -g mahalanobis beispiele/opensearch/weblogs.yml /etc/mahalanobis/opensearch/weblogs.yml
+#   echo 'OS_PASSWORD=geheim' | sudo tee -a /etc/mahalanobis/weblogs.env
+#   sudo mahalanobis-pruefen weblogs
+#   sudo systemctl enable --now mahalanobis@weblogs
+
+source: opensearch
+
+opensearch:
+  url: https://opensearch01.example.de:9200
+  # Merkmal-Definitionen; relativer Pfad = relativ zu dieser Datei (/etc/mahalanobis/opensearch/weblogs.yml)
+  queries_file: opensearch/weblogs.yml
+  username: mahalanobis        # Rolle mit Leserecht (read, search) auf weblogs-* und metricbeat-*
+  password: ${OS_PASSWORD}
+  # api_key: ${OS_API_KEY}     # alternativ: Header "Authorization: ApiKey ..."
+  # client_cert: /etc/mahalanobis/os-client.pem   # mTLS
+  # client_key:  /etc/mahalanobis/os-client.key
+  verify_tls: true             # true, false oder Pfad zu einem CA-Bundle
+  timeout: 60s
+  page_size: 2000              # Buckets je Seite (Gruppen x Zeitpunkte werden seitenweise gelesen)
+
+victoriametrics:
+  # read_url wird bei source: opensearch nicht verwendet
+  write_url: http://victoriametrics.example.de:8428/api/v1/import/prometheus
+  # username: mahalanobis
+  # password: ${VM_PASSWORD}
+  timeout: 60s
+
+schedule:
+  interval: 5m
+  step: 1m
+  delay: 2m            # Logs treffen mit Verzögerung im Index ein (Beats/Logstash/Refresh-Intervall)
+  max_catchup: 1h
+
+reference:
+  window: 7d
+  end_offset: 1h
+  refresh: 1h
+  # step: 5m           # Referenz gröber abtasten (weniger Rechenaufwand). Aggregiert wird trotzdem über
+  #                    # schedule.step (1 min), damit Referenz und Messprobe gleich streuen.
+  min_points: 500
+  clean_quantile: 0.999
+
+analysis:
+  quantil: 0.99
+  schwelle: empirisch  # Log-Kennzahlen (Raten, Perzentile) sind meist schief verteilt
+  robust: false
+
+group_labels: [instance]
+
+output:
+  labels:
+    modell: weblogs_v1
+    funktion: webserver
+    quelle: opensearch
+  prefix: mahalanobis
+  mit_messwert: true   # Merkmalswerte mitschreiben – sie liegen sonst nicht in VictoriaMetrics vor
+  service_metrics: true
